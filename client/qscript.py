@@ -216,7 +216,12 @@ def CaptureVideo_Magento(
         time.sleep(0.6) 
 
         try:
-            search_button_selector = 'button[class*="footerSearchButton"]'
+            search_button_selector = (
+                'button[type="submit"][class*="submitButton"], '
+                'button[type="submit"][class*="footerSearchButton"], '
+                'button[type="submit"][aria-label="Search"], '
+                'button[type="submit"][aria-label="Поиск"]'
+            )
             move_and_click(page, search_button_selector)
         except Exception:
             page.keyboard.press("Enter")
@@ -228,8 +233,12 @@ def CaptureVideo_Magento(
         time.sleep(0.5)
         
         move_and_click(page, result_link_selector)
-        
-        time.sleep(3)  
+        try:
+            page.wait_for_load_state("domcontentloaded", timeout=10000)
+        except Exception:
+            pass
+
+        time.sleep(5)
         raw_video_path = page.video.path()
         
     except Exception as e:

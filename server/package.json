@@ -1,13 +1,14 @@
 {
   "name": "video-upload-service",
   "version": "1.0.0",
-  "description": "Web service and SQLite database for video uploads",
+  "description": "Video upload web service with Apache, Node.js and PostgreSQL in Docker",
   "main": "web_service.js",
   "scripts": {
     "start": "node web_service.js"
   },
   "dependencies": {
-    "express": "^4.19.2",
-    "multer": "^2.5.0"
+    "express": "^5.3.0",
+    "multer": "^2.5.0",
+    "pg": "^8.23.1"
   }
 }
