@@ -259,10 +259,12 @@ def CaptureVideo_Magento(
         
         search_input_selector = 'textarea[name="q"], input[name="q"], #search_form_input_homepage'
         tx, ty = move_and_click(page, search_input_selector)
+        page.evaluate(f"window.__zoomAt({tx}, {ty})")
         page.wait_for_timeout(100)
         
         query_text = f"Magento developer in {city}"
         human_type(page, search_input_selector, query_text)
+        page.evaluate(f"window.__zoomAt({tx}, {ty})")
         page.wait_for_timeout(600) 
 
         try:
@@ -275,20 +277,14 @@ def CaptureVideo_Magento(
             move_and_click(page, search_button_selector)
         except Exception:
             page.keyboard.press("Enter")
-        
         page.wait_for_timeout(400)
         
         result_link_selector = '[data-testid="mainline-result-list"] a[data-testid="result-title-a"], article h2 a[href^="http"], .links_main a.result__url'
         page.wait_for_selector(result_link_selector, state="visible", timeout=30000)
         page.wait_for_timeout(500)
         
-        try:
-            with page.expect_navigation(wait_until="domcontentloaded", timeout=15000):
-                move_and_click(page, result_link_selector)
-        except Exception:
-            pass
-
-        page.wait_for_timeout(5000)
+        move_and_click(page, result_link_selector)
+        page.wait_for_timeout(7000)
         raw_video_path = page.video.path()
         success = True
         
