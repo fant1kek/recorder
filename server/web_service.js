@@ -1,9 +1,12 @@
 const express = require("express");
 const multer = require("multer");
 const { Pool } = require("pg");
+const { execFile } = require("child_process");
+const { promisify } = require("util");
 const path = require("path");
 const fs = require("fs");
 
+const execFileAsync = promisify(execFile);
 const INTERNAL_PORT = process.env.PORT || 3000;
 const UPLOADS_DIR = path.join(__dirname, "uploads");
 
@@ -26,9 +29,13 @@ async function initDb() {
       company_name TEXT NOT NULL UNIQUE,
       file_path TEXT NOT NULL,
       video_url TEXT NOT NULL,
+      processed_video_url TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
       created_at TIMESTAMP NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMP NOT NULL DEFAULT NOW()
     );
+    ALTER TABLE videos ADD COLUMN IF NOT EXISTS processed_video_url TEXT;
+    ALTER TABLE videos ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'pending';
   `);
 }
 
@@ -38,13 +45,16 @@ function sanitizeFilename(name) {
 }
 
 const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, UPLOADS_DIR);
-  },
+  destination: (req, file, cb) => cb(null, UPLOADS_DIR),
   filename: (req, file, cb) => {
     const companyName = req.body?.company_name || "unknown";
-    const ext = path.extname(file.originalname) || ".webm";
-    cb(null, `${sanitizeFilename(companyName)}${ext}`);
+    const base = sanitizeFilename(companyName);
+    if (file.fieldname === "sidecar") {
+      cb(null, `${base}.webm.zoom.json`);
+    } else {
+      const ext = path.extname(file.originalname) || ".webm";
+      cb(null, `${base}${ext}`);
+    }
   },
 });
 
@@ -53,40 +63,123 @@ const app = express();
 
 app.set("trust proxy", true);
 
-app.post("/upload", upload.single("file"), async (req, res) => {
-  const companyName = req.body?.company_name;
+async function runZoomProcessing(videoRow, baseUrl) {
+  const inputPath = videoRow.file_path;
+  const sidecarPath = `${inputPath}.zoom.json`;
+  const parsed = path.parse(inputPath);
+  const outputFilename = `${parsed.name}_zoomed${parsed.ext}`;
+  const outputPath = path.join(parsed.dir, outputFilename);
 
-  if (!companyName || !req.file) {
-    return res
-      .status(400)
-      .json({ error: "Both company_name and file are required" });
+  await pool.query(
+    "UPDATE videos SET status = 'processing', updated_at = NOW() WHERE id = $1;",
+    [videoRow.id],
+  );
+
+  await execFileAsync("python3", [
+    path.join(__dirname, "apply_zoom.py"),
+    "--video",
+    inputPath,
+    "--output",
+    outputPath,
+    "--sidecar",
+    sidecarPath,
+  ]);
+
+  const processedUrl = `${baseUrl}/media/${outputFilename}`;
+  await pool.query(
+    "UPDATE videos SET processed_video_url = $1, status = 'done', updated_at = NOW() WHERE id = $2;",
+    [processedUrl, videoRow.id],
+  );
+  return processedUrl;
+}
+
+app.post(
+  "/upload",
+  upload.fields([
+    { name: "file", maxCount: 1 },
+    { name: "sidecar", maxCount: 1 },
+  ]),
+  async (req, res) => {
+    const companyName = req.body?.company_name;
+    const videoFile = req.files?.file?.[0];
+
+    if (!companyName || !videoFile) {
+      return res
+        .status(400)
+        .json({ error: "Both company_name and file are required" });
+    }
+
+    const filePath = path.resolve(videoFile.path);
+    const baseUrl = `${req.protocol}://${req.get("host")}`;
+    const videoUrl = `${baseUrl}/media/${videoFile.filename}`;
+
+    try {
+      const upsertRes = await pool.query(
+        `INSERT INTO videos (company_name, file_path, video_url, processed_video_url, status, created_at, updated_at)
+        VALUES ($1, $2, $3, NULL, 'pending', NOW(), NOW())
+        ON CONFLICT (company_name) DO UPDATE SET
+          file_path = EXCLUDED.file_path,
+          video_url = EXCLUDED.video_url,
+          processed_video_url = NULL,
+          status = 'pending',
+          updated_at = NOW()
+        RETURNING *;`,
+        [companyName, filePath, videoUrl],
+      );
+
+      const row = upsertRes.rows[0];
+      let processedVideoUrl = null;
+
+      if (fs.existsSync(`${filePath}.zoom.json`)) {
+        processedVideoUrl = await runZoomProcessing(row, baseUrl);
+      }
+
+      return res.status(200).json({
+        id: row.id,
+        company_name: companyName,
+        video_url: videoUrl,
+        processed_video_url: processedVideoUrl,
+        status: processedVideoUrl ? "done" : "pending",
+      });
+    } catch (err) {
+      console.error("Database error:", err);
+      return res.status(500).json({ error: "Internal server error" });
+    }
+  },
+);
+
+app.post("/jobs/:id/process", async (req, res) => {
+  const jobId = Number(req.params.id);
+  if (!Number.isInteger(jobId)) {
+    return res.status(400).json({ error: "Invalid job id" });
   }
 
-  const filePath = path.resolve(req.file.path);
-  const protocol = req.protocol;
-  const host = req.get("host");
-  const videoUrl = `${protocol}://${host}/media/${req.file.filename}`;
-
   try {
-    await pool.query(
-      `
-      INSERT INTO videos (company_name, file_path, video_url, created_at, updated_at)
-      VALUES ($1, $2, $3, NOW(), NOW())
-      ON CONFLICT (company_name) DO UPDATE SET
-        file_path = EXCLUDED.file_path,
-        video_url = EXCLUDED.video_url,
-        updated_at = NOW();
-      `,
-      [companyName, filePath, videoUrl],
-    );
+    const result = await pool.query("SELECT * FROM videos WHERE id = $1;", [
+      jobId,
+    ]);
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: "Video job not found" });
+    }
+
+    const row = result.rows[0];
+    const baseUrl = `${req.protocol}://${req.get("host")}`;
+    const processedUrl = await runZoomProcessing(row, baseUrl);
 
     return res.status(200).json({
-      company_name: companyName,
-      video_url: videoUrl,
+      id: row.id,
+      company_name: row.company_name,
+      video_url: row.video_url,
+      processed_video_url: processedUrl,
+      status: "done",
     });
   } catch (err) {
-    console.error("Database error:", err);
-    return res.status(500).json({ error: "Internal server error" });
+    console.error("Job processing error:", err);
+    await pool.query(
+      "UPDATE videos SET status = 'failed', updated_at = NOW() WHERE id = $1;",
+      [jobId],
+    );
+    return res.status(500).json({ error: "Processing failed" });
   }
 });
 
@@ -101,7 +194,7 @@ app.get("/get_video_url", async (req, res) => {
 
   try {
     const result = await pool.query(
-      "SELECT company_name, video_url FROM videos WHERE company_name = $1;",
+      "SELECT id, company_name, video_url, processed_video_url, status FROM videos WHERE company_name = $1;",
       [companyName],
     );
 
@@ -109,10 +202,8 @@ app.get("/get_video_url", async (req, res) => {
       return res.status(404).json({ error: "Company not found" });
     }
 
-    return res.status(200).json({
-      company_name: result.rows[0].company_name,
-      video_url: result.rows[0].video_url,
-    });
+    const row = result.rows[0];
+    return res.status(200).json(row);
   } catch (err) {
     console.error("Database error:", err);
     return res.status(500).json({ error: "Internal server error" });

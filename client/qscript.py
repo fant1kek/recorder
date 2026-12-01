@@ -1,7 +1,8 @@
+import json
 import os
+import random
 import shutil
 import time
-import random
 from playwright.sync_api import Page
 
 PATH_TO_VIDEO_FOLDER = "./video"
@@ -24,12 +25,12 @@ def smooth_move(page: Page, target_x: float, target_y: float, steps: int = 55):
         x = start_x + (target_x - start_x) * t
         y = start_y + (target_y - start_y) * t
         page.mouse.move(x, y)
-        time.sleep(0.015)
+        page.wait_for_timeout(15)
 
 def trigger_red_ripple(page: Page, x: float, y: float):
     try:
         page.evaluate(f"window.CreateRipple({x}, {y});")
-        time.sleep(0.05)
+        page.wait_for_timeout(50)
     except Exception:
         pass
 
@@ -41,21 +42,20 @@ def move_and_click(page: Page, selector: str):
         target_y = box["y"] + box["height"] / 2
         
         smooth_move(page, target_x, target_y)
-        
         trigger_red_ripple(page, target_x, target_y)
         
         page.mouse.down()
-        time.sleep(0.05)
+        page.wait_for_timeout(50)
         page.mouse.up()
         return target_x, target_y
     raise Exception(f"Element not found for click: {selector}")
 
 def human_type(page: Page, selector: str, text: str):
-    el = page.wait_for_selector(selector)
+    el = page.wait_for_selector(selector, state="visible", timeout=30000)
     el.focus()
     for char in text:
         page.keyboard.type(char)
-        time.sleep(0.15 + random.random() * 0.1)
+        page.wait_for_timeout(int((0.15 + random.random() * 0.1) * 1000))
 
 def CaptureVideo_Magento(
     url,
@@ -68,21 +68,44 @@ def CaptureVideo_Magento(
     house_no,
 ):
     from playwright.sync_api import sync_playwright
-    
+
     os.makedirs(PATH_TO_VIDEO_FOLDER, exist_ok=True)
-    
+    viewport_size = {"width": 1280, "height": 720}
+    zoom_events = []
+    is_zoomed = False
+
     p = sync_playwright().start()
     browser = p.chromium.launch(headless=False)
-    
+
+    recording_start_t = time.perf_counter()
     context = browser.new_context(
         record_video_dir=PATH_TO_VIDEO_FOLDER,
-        record_video_size={"width": 1280, "height": 720},
-        viewport={"width": 1280, "height": 720}
+        record_video_size=viewport_size,
+        viewport=viewport_size,
     )
+
+    def on_zoom_event(_source, payload):
+        nonlocal is_zoomed
+        is_zoomed = not is_zoomed
+        event_type = "in" if is_zoomed else "out"
+        t_sec = round(time.perf_counter() - recording_start_t, 3)
+
+        zoom_events.append(
+            {
+                "t": t_sec,
+                "x": int(round(payload["x"])),
+                "y": int(round(payload["y"])),
+                "type": event_type,
+            }
+        )
+        return event_type
+
+    context.expose_binding("__recordZoomEvent", on_zoom_event)
     
     init_script = """
     (() => {
         window.__lastMousePos = { x: 100, y: 100 };
+        window.__zoomActive = false;
         
         const container = document.createElement('div');
         container.id = 'custom-playwright-cursor-container';
@@ -138,7 +161,7 @@ def CaptureVideo_Magento(
             cursor.style.top = `${e.clientY}px`;
         });
         
-        window.CreateRipple = (x, y) => {
+        window.CreateRipple = (x, y, color = 'rgba(255, 0, 0, 0.9)', maxSize = 75) => {
             inject();
             const ripple = document.createElement('div');
             ripple.style.position = 'absolute';
@@ -147,9 +170,9 @@ def CaptureVideo_Magento(
             ripple.style.width = '0px';
             ripple.style.height = '0px';
             ripple.style.borderRadius = '50%';
-            ripple.style.border = '4px solid rgba(255, 0, 0, 0.9)';
+            ripple.style.border = `5px solid ${color}`;
             ripple.style.transform = 'translate(-50%, -50%)';
-            ripple.style.transition = 'all 0.4s ease-out';
+            ripple.style.transition = 'all 0.45s ease-out';
             ripple.style.pointerEvents = 'none';
             
             container.appendChild(ripple);
@@ -162,6 +185,33 @@ def CaptureVideo_Magento(
             
             setTimeout(() => { ripple.remove(); }, 500);
         };
+
+        window.__zoomAt = async (x, y) => {
+            inject();
+            const targetX = typeof x === 'number' ? x : window.__lastMousePos.x;
+            const targetY = typeof y === 'number' ? y : window.__lastMousePos.y;
+
+            let eventType = 'in';
+            if (typeof window.__recordZoomEvent === 'function') {
+                eventType = await window.__recordZoomEvent({ x: targetX, y: targetY });
+            } else {
+                window.__zoomActive = !window.__zoomActive;
+                eventType = window.__zoomActive ? 'in' : 'out';
+            }
+
+            const ringColor = eventType === 'in' ? 'rgba(0, 220, 90, 0.95)' : 'rgba(0, 140, 255, 0.95)';
+            window.CreateRipple(targetX, targetY, ringColor, 115);
+
+            return eventType;
+        };
+
+        window.addEventListener('keydown', (e) => {
+            if (e.key === 'F5') {
+                e.preventDefault();
+                e.stopPropagation();
+                window.__zoomAt(window.__lastMousePos.x, window.__lastMousePos.y);
+            }
+        }, true);
         
         window.addEventListener('mousedown', (e) => {
             window.CreateRipple(e.clientX, e.clientY);
@@ -200,20 +250,20 @@ def CaptureVideo_Magento(
     page = context.new_page()
     
     try:
-        page.goto(url)
+        page.goto(url, wait_until="domcontentloaded")
         search_input_selector = 'textarea[name="q"], input[name="q"], #search_form_input_homepage'
         page.wait_for_selector(search_input_selector, state="visible", timeout=30000)
         
         page.evaluate(f"window.ShowCallout('Searching for Magento developers in {city}...', '#ffff00', '#000000', 300)")
-        time.sleep(0.4)
+        page.wait_for_timeout(400)
         
         search_input_selector = 'textarea[name="q"], input[name="q"], #search_form_input_homepage'
-        move_and_click(page, search_input_selector)
-        time.sleep(0.1)
+        tx, ty = move_and_click(page, search_input_selector)
+        page.wait_for_timeout(100)
         
         query_text = f"Magento developer in {city}"
         human_type(page, search_input_selector, query_text)
-        time.sleep(0.6) 
+        page.wait_for_timeout(600) 
 
         try:
             search_button_selector = (
@@ -226,20 +276,21 @@ def CaptureVideo_Magento(
         except Exception:
             page.keyboard.press("Enter")
         
-        time.sleep(0.4)
+        page.wait_for_timeout(400)
         
         result_link_selector = '[data-testid="mainline-result-list"] a[data-testid="result-title-a"], article h2 a[href^="http"], .links_main a.result__url'
         page.wait_for_selector(result_link_selector, state="visible", timeout=30000)
-        time.sleep(0.5)
+        page.wait_for_timeout(500)
         
-        move_and_click(page, result_link_selector)
         try:
-            page.wait_for_load_state("domcontentloaded", timeout=10000)
+            with page.expect_navigation(wait_until="domcontentloaded", timeout=15000):
+                move_and_click(page, result_link_selector)
         except Exception:
             pass
 
-        time.sleep(5)
+        page.wait_for_timeout(5000)
         raw_video_path = page.video.path()
+        success = True
         
     except Exception as e:
         print(f"Error during execution for {company_name}: {e}")
@@ -249,10 +300,27 @@ def CaptureVideo_Magento(
         browser.close()
         p.stop()
         
-    if raw_video_path and os.path.exists(raw_video_path):
+    if success and raw_video_path and os.path.exists(raw_video_path):
         final_filename = f"{company_name}.webm"
         dest_path = os.path.join(PATH_TO_VIDEO_FOLDER, final_filename)
         shutil.move(raw_video_path, dest_path)
-        return os.path.abspath(dest_path)
+        abs_video_path = os.path.abspath(dest_path)
+
+    if zoom_events:
+        sidecar_path = f"{abs_video_path}.zoom.json"
+        sidecar_data = {
+            "viewport": viewport_size,
+            "fps": 50,
+            "zoom_factor": 2.0,
+            "ramp_sec": 1.0,
+            "events": zoom_events,
+        }
+        
+        with open(sidecar_path, "w", encoding="utf-8") as sf:
+            json.dump(sidecar_data, sf, indent=2)
+        return abs_video_path
+
+        if not success and raw_video_path and os.path.exists(raw_video_path):
+            os.remove(raw_video_path)
         
     return None
