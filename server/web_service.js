@@ -1,6 +1,7 @@
 const express = require("express");
 const multer = require("multer");
 const { Pool } = require("pg");
+const { parse } = require("csv-parse/sync");
 const { execFile } = require("child_process");
 const { promisify } = require("util");
 const path = require("path");
@@ -23,20 +24,11 @@ const pool = new Pool({
 });
 
 async function initDb() {
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS videos (
-      id SERIAL PRIMARY KEY,
-      company_name TEXT NOT NULL UNIQUE,
-      file_path TEXT NOT NULL,
-      video_url TEXT NOT NULL,
-      processed_video_url TEXT,
-      status TEXT NOT NULL DEFAULT 'pending',
-      created_at TIMESTAMP NOT NULL DEFAULT NOW(),
-      updated_at TIMESTAMP NOT NULL DEFAULT NOW()
-    );
-    ALTER TABLE videos ADD COLUMN IF NOT EXISTS processed_video_url TEXT;
-    ALTER TABLE videos ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'pending';
-  `);
+  const schemaPath = path.join(__dirname, "schema.sql");
+  if (fs.existsSync(schemaPath)) {
+    const sql = fs.readFileSync(schemaPath, "utf-8");
+    await pool.query(sql);
+  }
 }
 
 function sanitizeFilename(name) {
@@ -59,6 +51,17 @@ const storage = multer.diskStorage({
 });
 
 const upload = multer({ storage });
+const csvUpload = multer({
+  storage: multer.memoryStorage(),
+  fileFilter: (req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase();
+    if (ext === ".csv") {
+      cb(null, true);
+    } else {
+      cb(new Error("Only .csv files are allowed"));
+    }
+  },
+});
 const app = express();
 
 app.set("trust proxy", true);
@@ -218,6 +221,156 @@ app.get("/videos", async (req, res) => {
       "SELECT * FROM videos ORDER BY updated_at DESC;",
     );
     return res.status(200).json(result.rows);
+  } catch (err) {
+    console.error("Database error:", err);
+    return res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+app.get("/upload_companies", (req, res) => {
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.send(`<!DOCTYPE html>
+    <html lang="en">
+    <head>
+      <meta charset="UTF-8">
+      <title>Upload Companies CSV</title>
+    </head>
+    <body>
+      <h1>Import Companies CSV</h1>
+      <form action="/upload_companies" method="post" enctype="multipart/form-data">
+        <input type="file" name="file" accept=".csv,text/csv" required />
+        <button type="submit">Upload CSV</button>
+      </form>
+      <p><a href="/companies">View all companies (JSON)</a></p>
+    </body>
+    </html>`);
+});
+
+app.post("/upload_companies", (req, res) => {
+  csvUpload.single("file")(req, res, async (uploadErr) => {
+    if (uploadErr) {
+      return res
+        .status(400)
+        .json({ error: uploadErr.message || "Only .csv files are allowed" });
+    }
+    if (!req.file) {
+      return res.status(400).json({ error: "CSV file is required" });
+    }
+
+    try {
+      const csvText = req.file.buffer.toString("utf-8");
+      const records = parse(csvText, {
+        columns: true,
+        delimiter: ";",
+        quote: '"',
+        skip_empty_lines: true,
+        bom: true,
+        trim: true,
+      });
+
+      let imported = 0;
+      let updated = 0;
+
+      for (const row of records) {
+        const companyName = row["Company Name"] || row["company_name"];
+        if (!companyName) continue;
+
+        const language = row["Language"] || null;
+        const country = row["Country"] || null;
+        const postcode = row["Postcode"] || null;
+        const city = row["City"] || null;
+        const street = row["Street"] || null;
+        const houseNo = row["HouseNo"] || null;
+        const web = row["Web"] || null;
+
+        const upsertRes = await pool.query(
+          `INSERT INTO companies (
+            company_name, 
+            language, 
+            country, 
+            postcode, 
+            city, 
+            street, 
+            house_no, 
+            web, 
+            created_at, 
+            updated_at
+          )
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW())
+          ON CONFLICT (company_name) DO UPDATE SET
+            language = EXCLUDED.language,
+            country = EXCLUDED.country,
+            postcode = EXCLUDED.postcode,
+            city = EXCLUDED.city,
+            street = EXCLUDED.street,
+            house_no = EXCLUDED.house_no,
+            web = EXCLUDED.web,
+            updated_at = NOW()
+          RETURNING (xmax = 0) AS inserted;`,
+          [
+            companyName,
+            language,
+            country,
+            postcode,
+            city,
+            street,
+            houseNo,
+            web,
+          ],
+        );
+
+        if (upsertRes.rows[0]?.inserted) {
+          imported += 1;
+        } else {
+          updated += 1;
+        }
+      }
+
+      return res.status(200).json({
+        imported,
+        updated,
+        total_rows: imported + updated,
+      });
+    } catch (err) {
+      console.error("CSV import error:", err);
+      return res.status(500).json({ error: "Failed to parse or import CSV" });
+    }
+  });
+});
+
+app.get("/companies", async (req, res) => {
+  try {
+    if (req.query.status !== undefined) {
+      const statusCode = Number(req.query.status);
+      if (!Number.isInteger(statusCode)) {
+        return res.status(400).json({ error: "Invalid status filter" });
+      }
+      const result = await pool.query(
+        "SELECT * FROM companies WHERE status = $1 ORDER BY id ASC;",
+        [statusCode],
+      );
+      return res.status(200).json(result.rows);
+    }
+
+    const result = await pool.query("SELECT * FROM companies ORDER BY id ASC;");
+    return res.status(200).json(result.rows);
+  } catch (err) {
+    console.error("Database error:", err);
+    return res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+app.get("/companies/:company_name", async (req, res) => {
+  const companyName = req.params.company_name;
+  try {
+    const result = await pool.query(
+      "SELECT * FROM companies WHERE company_name = $1;",
+      [companyName],
+    );
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: "Company not found" });
+    }
+    return res.status(200).json(result.rows[0]);
   } catch (err) {
     console.error("Database error:", err);
     return res.status(500).json({ error: "Internal server error" });

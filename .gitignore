@@ -10,3 +10,4 @@ client/video/
 
 # Secrets
 server/.env
+client/.env

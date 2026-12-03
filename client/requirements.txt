@@ -1,3 +1,7 @@
 playwright
 requests
+psycopg2-binary
+beautifulsoup4
+lxml
 pytest
+python-dotenv
