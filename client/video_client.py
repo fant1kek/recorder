@@ -13,7 +13,11 @@ def UploadVideo(server_url: str, video_path: str, company_name: str) -> str:
         try:
             if os.path.exists(sidecar_path):
                 sidecar_obj = open(sidecar_path, "rb")
-                files["sidecar"] = (os.path.basename(sidecar_path), sidecar_obj, "application/json")
+                files["sidecar"] = (
+                    os.path.basename(sidecar_path),
+                    sidecar_obj,
+                    "application/json",
+                )
 
             data = {"company_name": company_name}
             response = requests.post(url, files=files, data=data, timeout=180)
@@ -24,6 +28,7 @@ def UploadVideo(server_url: str, video_path: str, company_name: str) -> str:
     response.raise_for_status()
     payload = response.json()
     return payload.get("processed_video_url") or payload["video_url"]
+
 
 def GetVideoURL(server_url: str, company_name: str) -> str:
     url = f"{server_url.rstrip('/')}/get_video_url"

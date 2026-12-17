@@ -2,11 +2,14 @@
 
 Проект состоит из трёх основных компонентов:
 
-1. **Server (`server/`)** — веб-сервис на базе **Apache** (Reverse Proxy), **Node.js (Express)** и **FFmpeg** с базой данных **PostgreSQL 16**, развёрнутый в двух изолированных контейнерах через **Docker Compose**. Поддерживает приём и постобработку видео с эффектом плавного приближения, а также идемпотентный импорт и чтение данных компаний из CSV.
-2. **Client (`client/`)** — набор Python-инструментов:
-   рекордер на базе **Playwright** (`capture_video.py`, `qscript.py`) с поддержкой Camtasia-style zoom (`F5` / `window.__zoomAt`) и постобработкой (`apply_zoom.py`);
-   скрипт обогащения компаний (`enrich_companies.py`, `impressum.py`), который находит страницы **Impressum / Imprint** на сайтах компаний, обрезает лишний шум для экономии токенов и извлекает юридические реквизиты через **DeepSeek API** в PostgreSQL.
-3. **Tests & CI (`tests/`, `.github/workflows/`)** — набор юнит-тестов на **pytest** для проверки математики приближения, парсинга sidecar-файлов, оптимизации токенов Impressum и классификации статусов с автоматическим прогоном в GitHub Actions.
+1.  **Server (`server/`)** — веб-сервис на базе **Apache** (Reverse Proxy), **Node.js (Express)** и **FFmpeg** с базой данных **PostgreSQL 16**, развёрнутый в двух изолированных контейнерах через **Docker Compose**. Поддерживает приём и постобработку видео с эффектом плавного приближения, а также идемпотентный импорт и чтение данных компаний из CSV.
+
+2.  **Client (`client/`)** — набор Python-инструментов:
+    рекордер на базе **Playwright** (`capture_video.py`, `qscript.py`) с поддержкой Camtasia-style zoom (`F5` / `window.__zoomAt`) и постобработкой (`apply_zoom.py`);
+    скрипт обогащения компаний (`enrich_companies.py`, `impressum.py`), который находит страницы **Impressum / Imprint** на сайтах компаний, обрезает лишний шум для экономии токенов и извлекает юридические реквизиты через **DeepSeek API** в PostgreSQL;
+    автономный ИИ-агент на базе **Browser-Use** и **DeepSeek** (`magento_cart_agent.py`), который добавляет товар в корзину интернет-магазинов **Magento**, проверяет `localStorage` и сохраняет скриншот формы чекаута.
+
+3.  **Tests & CI (`tests/`, `.github/workflows/`)** — набор юнит-тестов на **pytest** для проверки математики приближения, парсинга sidecar-файлов, оптимизации токенов Impressum, классификации статусов и логики работы Magento-агента с автоматическим прогоном в GitHub Actions.
 
 ---
 
@@ -35,14 +38,17 @@ recorder/
 │   ├── apply_zoom.py           # CLI-утилита постобработки видео с эффектом zoom
 │   ├── impressum.py            # Поиск ссылок Impressum, оптимизация токенов и клиент DeepSeek
 │   ├── enrich_companies.py     # Скрипт обогащения данных компаний из PostgreSQL через DeepSeek
+│   ├── magento_cart_agent.py   # ИИ-агент добавления товара в корзину Magento и скриншота чекаута
 │   ├── input.csv               # Входные данные компаний для записи видео
 │   ├── companies.csv           # Пример CSV-файла компаний для импорта и парсинга Impressum
 │   ├── .env.example            # Шаблон переменных окружения клиента (БД и DEEPSEEK_API_KEY)
+│   ├── urls.txt                # Список тестовых доменов для агента
 │   └── requirements.txt        # Зависимости Python
 │
 ├── tests/                      # Юнит-тесты
 │   ├── test_zoom.py            # Тесты расчёта кадров, clamping, sidecar и FFmpeg CLI
-│   └── test_impressum.py       # Тесты нормализации URL, оптимизации токенов и статусов
+│   ├── test_impressum.py       # Тесты нормализации URL, оптимизации токенов и статусов
+│   └── test_magento_agent.py   # Тесты нормализации URL, фильтрации вкладок по хосту и прокси/LLM
 │
 ├── .gitignore                  # Исключения для Git
 └── README.md                   # Документация проекта
@@ -215,9 +221,28 @@ python enrich_companies.py --status 4
 
 ---
 
+## ИИ-агент для корзины и чекаута Magento (`magento_cart_agent.py`)
+
+Автономный браузерный агент на базе **Playwright** (CDP persistent context) и **Browser-Use 1.0.6** (`deepseek:deepseek-chat`), который открывает незнакомый интернет-магазин, закрывает cookie-баннеры (включая Shadow DOM), добавляет товар в корзину, проверяет `localStorage['mage-cache-storage']` через кастомный инструмент `verify_magento_cart` и сохраняет скриншот формы адреса доставки без её заполнения.
+
+### Запуск агента
+
+Перейдите в директорию `client/` (убедитесь, что в `client/.env` задан `DEEPSEEK_API_KEY`) и запустите скрипт:
+
+- **Базовый запуск по списку доменов из `urls.txt`:** `python magento_cart_agent.py --urls urls.txt`
+- **Запуск с использованием установленного Microsoft Edge или Google Chrome:** `python magento_cart_agent.py --urls urls.txt --channel msedge`
+- **Остановка после первого успешного магазина Magento с увеличенным лимитом шагов:** `python magento_cart_agent.py --urls urls.txt --stop-on-success --max-steps 35`
+
+### Артефакты работы
+
+- **Скриншоты чекаута:** `client/checkout_screenshots/<NN>_<domain>.png` (создаются только при подтверждённой корзине Magento).
+- **JSON-отчёт:** `client/magento_results.json` (фиксирует каждый URL, определённую CMS, блокировки Cloudflare, состояние корзины и путь к скриншоту).
+
+---
+
 ## Тестирование
 
-Для запуска всех юнит-тестов (zoom + Impressum) выполните из корневой директории проекта:
+Для запуска всех юнит-тестов (zoom + Impressum + magento_agent) выполните из корневой директории проекта:
 
 ```bash
 python -m pytest -v

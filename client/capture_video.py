@@ -4,7 +4,9 @@ import os
 import qscript
 
 
-def upload_and_preview(server_url: str, video_path: str, company_name: str, view_seconds: int) -> None:
+def upload_and_preview(
+    server_url: str, video_path: str, company_name: str, view_seconds: int
+) -> None:
     from playwright.sync_api import sync_playwright
     from video_client import UploadVideo
 
@@ -30,7 +32,9 @@ def upload_and_preview(server_url: str, video_path: str, company_name: str, view
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Record Magento videos and optionally upload/preview them.")
+    parser = argparse.ArgumentParser(
+        description="Record Magento videos and optionally upload/preview them."
+    )
     parser.add_argument(
         "--server",
         type=str,
@@ -55,24 +59,26 @@ def main():
         reader = csv.DictReader(f, delimiter=";", quotechar='"')
 
         for row in reader:
-            company_name = row['Company Name']
+            company_name = row["Company Name"]
             print(f"Processing automation for: {company_name}...")
 
             video_path = qscript.CaptureVideo_Magento(
-                url=row['URL'],
+                url=row["URL"],
                 company_name=company_name,
-                language=row['Language'],
-                country=row['Country'],
-                postcode=row['Postcode'],
-                city=row['City'],
-                street=row['Street'],
-                house_no=row['HouseNo']
+                language=row["Language"],
+                country=row["Country"],
+                postcode=row["Postcode"],
+                city=row["City"],
+                street=row["Street"],
+                house_no=row["HouseNo"],
             )
 
             if video_path:
                 print(f"Successfully saved video to: {video_path}")
                 if args.server:
-                    upload_and_preview(args.server, video_path, company_name, args.view_seconds)
+                    upload_and_preview(
+                        args.server, video_path, company_name, args.view_seconds
+                    )
                 print()
             else:
                 print(f"Failed to record video for {company_name}\n")

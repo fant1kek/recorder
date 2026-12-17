@@ -5,3 +5,4 @@ beautifulsoup4
 lxml
 pytest
 python-dotenv
+browser-use==1.0.6

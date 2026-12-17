@@ -6,6 +6,7 @@ import subprocess
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
+
 @dataclass
 class ZoomSegment:
     start_frame: int
@@ -15,6 +16,7 @@ class ZoomSegment:
     px: float
     py: float
     zoom_factor: float
+
 
 def parse_sidecar(sidecar_path: str) -> dict:
     if not os.path.exists(sidecar_path):
@@ -104,7 +106,9 @@ def build_zoom_segments(sidecar: dict) -> List[ZoomSegment]:
     return segments
 
 
-def _smoothstep_expr(start_f: int, end_f: int, z_max: float, reverse: bool = False) -> str:
+def _smoothstep_expr(
+    start_f: int, end_f: int, z_max: float, reverse: bool = False
+) -> str:
     dur = max(1, end_f - start_f)
     delta = z_max - 1.0
     if not reverse:
@@ -130,11 +134,15 @@ def build_zoompan_filter(sidecar: dict) -> Optional[str]:
     for seg in reversed(segments):
         end_bound = seg.ramp_out_end if seg.ramp_out_end is not None else 10**9
 
-        in_ramp = _smoothstep_expr(seg.start_frame, seg.ramp_in_end, seg.zoom_factor, reverse=False)
+        in_ramp = _smoothstep_expr(
+            seg.start_frame, seg.ramp_in_end, seg.zoom_factor, reverse=False
+        )
         if seg.ramp_out_end is None:
             seg_z = f"if(lt(on,{seg.ramp_in_end}),{in_ramp},{seg.zoom_factor:.4f})"
         else:
-            out_ramp = _smoothstep_expr(seg.hold_end, seg.ramp_out_end, seg.zoom_factor, reverse=True)
+            out_ramp = _smoothstep_expr(
+                seg.hold_end, seg.ramp_out_end, seg.zoom_factor, reverse=True
+            )
             seg_z = (
                 f"if(lt(on,{seg.ramp_in_end}),{in_ramp},"
                 f"if(lt(on,{seg.hold_end}),{seg.zoom_factor:.4f},{out_ramp}))"
@@ -153,13 +161,14 @@ def build_zoompan_filter(sidecar: dict) -> Optional[str]:
         f":d=1:s={width}x{height}:fps={fps}"
     )
 
+
 def build_ffmpeg_command(
     input_video: str,
     output_video: str,
     vf_filter: str,
     ffmpeg_bin: str = "ffmpeg",
 ) -> List[str]:
-        return [
+    return [
         ffmpeg_bin,
         "-y",
         "-i",
@@ -180,6 +189,7 @@ def build_ffmpeg_command(
         output_video,
     ]
 
+
 def apply_zoom(
     video_path: str,
     output_path: Optional[str] = None,
@@ -199,13 +209,17 @@ def apply_zoom(
 
     if vf_filter is None:
         if dry_run:
-            print(f"[DRY-RUN] No zoom events found. Would copy '{video_path}' -> '{output_path}'")
+            print(
+                f"[DRY-RUN] No zoom events found. Would copy '{video_path}' -> '{output_path}'"
+            )
             return output_path
         if os.path.abspath(video_path) != os.path.abspath(output_path):
             shutil.copy2(video_path, output_path)
         return output_path
 
-    cmd = build_ffmpeg_command(video_path, output_path, vf_filter, ffmpeg_bin=ffmpeg_bin)
+    cmd = build_ffmpeg_command(
+        video_path, output_path, vf_filter, ffmpeg_bin=ffmpeg_bin
+    )
 
     if dry_run:
         print(" ".join(f'"{c}"' if " " in c or "'" in c else c for c in cmd))
@@ -216,12 +230,20 @@ def apply_zoom(
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Apply Camtasia-style smooth zoom effect via FFmpeg.")
+    parser = argparse.ArgumentParser(
+        description="Apply Camtasia-style smooth zoom effect via FFmpeg."
+    )
     parser.add_argument("--video", required=True, help="Path to input .webm video")
-    parser.add_argument("--output", default=None, help="Path to output zoomed .webm video")
-    parser.add_argument("--sidecar", default=None, help="Optional path to .zoom.json sidecar")
+    parser.add_argument(
+        "--output", default=None, help="Path to output zoomed .webm video"
+    )
+    parser.add_argument(
+        "--sidecar", default=None, help="Optional path to .zoom.json sidecar"
+    )
     parser.add_argument("--ffmpeg", default="ffmpeg", help="Path to ffmpeg binary")
-    parser.add_argument("--dry-run", action="store_true", help="Print ffmpeg command without encoding")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="Print ffmpeg command without encoding"
+    )
     args = parser.parse_args()
 
     out = apply_zoom(

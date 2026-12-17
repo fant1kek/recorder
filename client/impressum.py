@@ -68,13 +68,17 @@ TAIL_SIGNAL_PATTERNS = [
     re.compile(r"\bDE\s?\d{9}\b"),
     re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}"),
     re.compile(r"\b(?:HRB|HRA)\s?\d+\b|Registergericht|Amtsgericht", re.IGNORECASE),
-    re.compile(r"Verantwortlich|Vertreten\s+durch|Gesch[äa]ftsf[üu]hrer|Inhaltlich\s+verantwortlich", re.IGNORECASE),
+    re.compile(
+        r"Verantwortlich|Vertreten\s+durch|Gesch[äa]ftsf[üu]hrer|Inhaltlich\s+verantwortlich",
+        re.IGNORECASE,
+    ),
 ]
 
 BOILERPLATE_LINE_RE = re.compile(
     r"^(cookie[s\- ]*(einstellungen|richtlinie|banner|akzeptieren|ablehnen)?|datenschutz(erkl[äa]rung)?|agb|men[üu]|navigation|skip to content|©\s*\d{4}.*|all rights reserved\.?|alle rechte vorbehalten\.?|deutsch|english|français)$",
     re.IGNORECASE,
 )
+
 
 def normalize_url(raw_url: Optional[str]) -> Optional[str]:
     if not raw_url or not raw_url.strip():
@@ -83,6 +87,7 @@ def normalize_url(raw_url: Optional[str]) -> Optional[str]:
     if not re.match(r"^https?://", cleaned, re.IGNORECASE):
         cleaned = f"https://{cleaned}"
     return cleaned
+
 
 def find_impressum_link(html: str, base_url: str) -> Optional[str]:
     soup = BeautifulSoup(html, "lxml")
@@ -100,9 +105,12 @@ def find_impressum_link(html: str, base_url: str) -> Optional[str]:
 
     return None
 
+
 def extract_visible_text(html: str) -> str:
     soup = BeautifulSoup(html, "lxml")
-    for tag in soup(["script", "style", "noscript", "svg", "nav", "header", "footer", "form"]):
+    for tag in soup(
+        ["script", "style", "noscript", "svg", "nav", "header", "footer", "form"]
+    ):
         tag.decompose()
 
     raw_text = soup.get_text(separator="\n")
@@ -113,6 +121,7 @@ def extract_visible_text(html: str) -> str:
             lines.append(normalized)
     return "\n".join(lines)
 
+
 def _strip_boilerplate_lines(text: str) -> str:
     kept: List[str] = []
     for line in text.splitlines():
@@ -121,12 +130,16 @@ def _strip_boilerplate_lines(text: str) -> str:
         kept.append(line)
     return "\n".join(kept)
 
+
 def _has_head_and_signal(text: str) -> bool:
     has_head = bool(HEAD_ANCHOR_RE.search(text))
     has_signal = any(pat.search(text) for pat in TAIL_SIGNAL_PATTERNS)
     return has_head and has_signal
 
-def optimize_impressum_text(text: str, max_chars: int = MAX_TEXT_CHARS) -> Tuple[str, Dict[str, int]]:
+
+def optimize_impressum_text(
+    text: str, max_chars: int = MAX_TEXT_CHARS
+) -> Tuple[str, Dict[str, int]]:
     before_chars = len(text)
     cleaned = _strip_boilerplate_lines(text)
 
@@ -148,7 +161,11 @@ def optimize_impressum_text(text: str, max_chars: int = MAX_TEXT_CHARS) -> Tuple
             if last_tail_end is None or m.end() > last_tail_end:
                 last_tail_end = m.end()
 
-    end_idx = min(len(cleaned), last_tail_end + TAIL_MARGIN_CHARS) if last_tail_end else len(cleaned)
+    end_idx = (
+        min(len(cleaned), last_tail_end + TAIL_MARGIN_CHARS)
+        if last_tail_end
+        else len(cleaned)
+    )
     if end_idx <= start_idx:
         end_idx = len(cleaned)
 
@@ -170,6 +187,7 @@ def optimize_impressum_text(text: str, max_chars: int = MAX_TEXT_CHARS) -> Tuple
         "after_tokens": len(candidate) // 4,
     }
     return candidate, stats
+
 
 def extract_with_deepseek(
     optimized_text: str,
@@ -217,10 +235,19 @@ def extract_with_deepseek(
             if not isinstance(parsed, dict):
                 raise ValueError("DeepSeek response is not a JSON object")
             return parsed
-        except (requests.RequestException, ValueError, KeyError, json.JSONDecodeError) as err:
+        except (
+            requests.RequestException,
+            ValueError,
+            KeyError,
+            json.JSONDecodeError,
+        ) as err:
             last_err = err
-            logger.warning("DeepSeek attempt %d/%d failed: %s", attempt, max_retries, err)
+            logger.warning(
+                "DeepSeek attempt %d/%d failed: %s", attempt, max_retries, err
+            )
             if attempt < max_retries:
                 time.sleep(1.5 * attempt)
 
-    raise RuntimeError(f"DeepSeek extraction failed after {max_retries} attempts: {last_err}")
+    raise RuntimeError(
+        f"DeepSeek extraction failed after {max_retries} attempts: {last_err}"
+    )

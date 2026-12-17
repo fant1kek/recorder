@@ -7,25 +7,27 @@ from playwright.sync_api import Page
 
 PATH_TO_VIDEO_FOLDER = "./video"
 
+
 def smooth_move(page: Page, target_x: float, target_y: float, steps: int = 55):
     try:
         current = page.evaluate("window.__lastMousePos")
     except Exception:
         current = None
-        
+
     if not current:
         current = {"x": 100, "y": 100}
-        
+
     start_x, start_y = current["x"], current["y"]
-    
+
     for i in range(1, steps + 1):
         t = i / steps
         t = t * t * (3 - 2 * t)
-        
+
         x = start_x + (target_x - start_x) * t
         y = start_y + (target_y - start_y) * t
         page.mouse.move(x, y)
         page.wait_for_timeout(15)
+
 
 def trigger_red_ripple(page: Page, x: float, y: float):
     try:
@@ -34,21 +36,23 @@ def trigger_red_ripple(page: Page, x: float, y: float):
     except Exception:
         pass
 
+
 def move_and_click(page: Page, selector: str):
     el = page.wait_for_selector(selector, state="visible", timeout=30000)
     box = el.bounding_box()
     if box:
         target_x = box["x"] + box["width"] / 2
         target_y = box["y"] + box["height"] / 2
-        
+
         smooth_move(page, target_x, target_y)
         trigger_red_ripple(page, target_x, target_y)
-        
+
         page.mouse.down()
         page.wait_for_timeout(50)
         page.mouse.up()
         return target_x, target_y
     raise Exception(f"Element not found for click: {selector}")
+
 
 def human_type(page: Page, selector: str, text: str):
     el = page.wait_for_selector(selector, state="visible", timeout=30000)
@@ -56,6 +60,7 @@ def human_type(page: Page, selector: str, text: str):
     for char in text:
         page.keyboard.type(char)
         page.wait_for_timeout(int((0.15 + random.random() * 0.1) * 1000))
+
 
 def CaptureVideo_Magento(
     url,
@@ -101,7 +106,7 @@ def CaptureVideo_Magento(
         return event_type
 
     context.expose_binding("__recordZoomEvent", on_zoom_event)
-    
+
     init_script = """
     (() => {
         window.__lastMousePos = { x: 100, y: 100 };
@@ -248,24 +253,30 @@ def CaptureVideo_Magento(
     """
     context.add_init_script(init_script)
     page = context.new_page()
-    
+
     try:
         page.goto(url, wait_until="domcontentloaded")
-        search_input_selector = 'textarea[name="q"], input[name="q"], #search_form_input_homepage'
+        search_input_selector = (
+            'textarea[name="q"], input[name="q"], #search_form_input_homepage'
+        )
         page.wait_for_selector(search_input_selector, state="visible", timeout=30000)
-        
-        page.evaluate(f"window.ShowCallout('Searching for Magento developers in {city}...', '#ffff00', '#000000', 300)")
+
+        page.evaluate(
+            f"window.ShowCallout('Searching for Magento developers in {city}...', '#ffff00', '#000000', 300)"
+        )
         page.wait_for_timeout(400)
-        
-        search_input_selector = 'textarea[name="q"], input[name="q"], #search_form_input_homepage'
+
+        search_input_selector = (
+            'textarea[name="q"], input[name="q"], #search_form_input_homepage'
+        )
         tx, ty = move_and_click(page, search_input_selector)
         page.evaluate(f"window.__zoomAt({tx}, {ty})")
         page.wait_for_timeout(100)
-        
+
         query_text = f"Magento developer in {city}"
         human_type(page, search_input_selector, query_text)
         page.evaluate(f"window.__zoomAt({tx}, {ty})")
-        page.wait_for_timeout(600) 
+        page.wait_for_timeout(600)
 
         try:
             search_button_selector = (
@@ -278,16 +289,16 @@ def CaptureVideo_Magento(
         except Exception:
             page.keyboard.press("Enter")
         page.wait_for_timeout(400)
-        
+
         result_link_selector = '[data-testid="mainline-result-list"] a[data-testid="result-title-a"], article h2 a[href^="http"], .links_main a.result__url'
         page.wait_for_selector(result_link_selector, state="visible", timeout=30000)
         page.wait_for_timeout(500)
-        
+
         move_and_click(page, result_link_selector)
         page.wait_for_timeout(7000)
         raw_video_path = page.video.path()
         success = True
-        
+
     except Exception as e:
         print(f"Error during execution for {company_name}: {e}")
         raw_video_path = None
@@ -295,7 +306,7 @@ def CaptureVideo_Magento(
         context.close()
         browser.close()
         p.stop()
-        
+
     if success and raw_video_path and os.path.exists(raw_video_path):
         final_filename = f"{company_name}.webm"
         dest_path = os.path.join(PATH_TO_VIDEO_FOLDER, final_filename)
@@ -311,12 +322,12 @@ def CaptureVideo_Magento(
             "ramp_sec": 1.0,
             "events": zoom_events,
         }
-        
+
         with open(sidecar_path, "w", encoding="utf-8") as sf:
             json.dump(sidecar_data, sf, indent=2)
         return abs_video_path
 
         if not success and raw_video_path and os.path.exists(raw_video_path):
             os.remove(raw_video_path)
-        
+
     return None

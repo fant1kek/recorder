@@ -11,3 +11,9 @@ client/video/
 # Secrets
 server/.env
 client/.env
+
+# Agent artifacts
+checkout_screenshots/
+client/checkout_screenshots/
+*results*.json
+client/*results*.json

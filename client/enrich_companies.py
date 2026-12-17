@@ -28,6 +28,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+
 class CompanyStatus(IntEnum):
     OK = 0
     NO_IMPRESSUM_LINK_FOUND = 1
@@ -35,6 +36,7 @@ class CompanyStatus(IntEnum):
     ADDRESS_INCOMPLETE = 3
     ERROR = 4
     NO_WEBSITE = 5
+
 
 def get_db_connection():
     try:
@@ -49,6 +51,7 @@ def get_db_connection():
     except UnicodeDecodeError as err:
         raw_msg = err.object.decode("cp1251", errors="replace")
         raise RuntimeError(f"PostgreSQL connection error: {raw_msg}") from None
+
 
 def evaluate_extraction_status(extracted: Optional[Dict[str, Any]]) -> CompanyStatus:
     if not extracted or not isinstance(extracted, dict):
@@ -89,14 +92,20 @@ def evaluate_extraction_status(extracted: Optional[Dict[str, Any]]) -> CompanySt
 
     return CompanyStatus.OK
 
+
 def format_postal_address(addr: Any) -> Optional[str]:
     if not isinstance(addr, dict):
         return None
-    street_part = " ".join(p for p in [addr.get("street"), addr.get("house_no")] if p).strip()
-    city_part = " ".join(p for p in [addr.get("postcode"), addr.get("city")] if p).strip()
+    street_part = " ".join(
+        p for p in [addr.get("street"), addr.get("house_no")] if p
+    ).strip()
+    city_part = " ".join(
+        p for p in [addr.get("postcode"), addr.get("city")] if p
+    ).strip()
     country_part = (addr.get("country") or "").strip()
     parts = [p for p in [street_part, city_part, country_part] if p]
     return ", ".join(parts) if parts else None
+
 
 def update_company_status_only(company_id: int, status: CompanyStatus):
     conn = get_db_connection()
@@ -109,6 +118,7 @@ def update_company_status_only(company_id: int, status: CompanyStatus):
                 )
     finally:
         conn.close()
+
 
 def save_enrichment_result(
     company_row: Dict[str, Any],
@@ -156,6 +166,7 @@ def save_enrichment_result(
     finally:
         conn.close()
 
+
 def fetch_target_companies(
     company_name: Optional[str] = None,
     limit: Optional[int] = None,
@@ -187,6 +198,7 @@ def fetch_target_companies(
             return cur.fetchall()
     finally:
         conn.close()
+
 
 def process_single_company(row: Dict[str, Any]):
     cid = row["id"]
@@ -232,24 +244,46 @@ def process_single_company(row: Dict[str, Any]):
         extracted = extract_with_deepseek(optimized_text)
         final_status = evaluate_extraction_status(extracted)
         save_enrichment_result(row, resolved_imp_url, extracted, final_status)
-        logger.info("[%s] Completed with status %d (%s)", cname, int(final_status), final_status.name)
+        logger.info(
+            "[%s] Completed with status %d (%s)",
+            cname,
+            int(final_status),
+            final_status.name,
+        )
 
     except Exception as err:
-        logger.error("[%s] Transport/API error: %s -> %s", cname, err, CompanyStatus.ERROR.name)
+        logger.error(
+            "[%s] Transport/API error: %s -> %s", cname, err, CompanyStatus.ERROR.name
+        )
         update_company_status_only(cid, CompanyStatus.ERROR)
 
+
 def main():
-    parser = argparse.ArgumentParser(description="Enrich company data from Impressum using DeepSeek API.")
-    parser.add_argument("--company", default=None, help="Process only a specific company name")
-    parser.add_argument("--limit", type=int, default=None, help="Maximum number of rows to process")
-    parser.add_argument("--status", type=int, default=None, help="Process only rows with this status code")
+    parser = argparse.ArgumentParser(
+        description="Enrich company data from Impressum using DeepSeek API."
+    )
+    parser.add_argument(
+        "--company", default=None, help="Process only a specific company name"
+    )
+    parser.add_argument(
+        "--limit", type=int, default=None, help="Maximum number of rows to process"
+    )
+    parser.add_argument(
+        "--status",
+        type=int,
+        default=None,
+        help="Process only rows with this status code",
+    )
     args = parser.parse_args()
 
-    rows = fetch_target_companies(company_name=args.company, limit=args.limit, status_filter=args.status)
+    rows = fetch_target_companies(
+        company_name=args.company, limit=args.limit, status_filter=args.status
+    )
     logger.info("Found %d companies to process.", len(rows))
 
     for row in rows:
         process_single_company(row)
+
 
 if __name__ == "__main__":
     main()
